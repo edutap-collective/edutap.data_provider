@@ -473,6 +473,52 @@ def test_traces_are_off_because_bugsink_discards_them():
     assert sentry_options(ObservabilitySettings())["traces_sample_rate"] == 0
 
 
+def test_a_category_the_sdk_adds_later_does_not_go_unnoticed():
+    """Every `data_collection` category is named; an omitted one would be collected.
+
+    Compared with the SDK's own resolution of an empty option. `_resolve` is private;
+    reading it is the price of a test that fails on the release that adds a category
+    rather than on the incident that finds it. `frame_context_lines` is left at its
+    default on purpose: source lines are code, not data.
+    """
+    from sentry_sdk.data_collection import _resolve
+
+    from edutap.data_provider.observability import DATA_COLLECTION
+
+    assert set(DATA_COLLECTION) == set(_resolve({})) - {"frame_context_lines"}
+
+
+def test_each_call_gets_its_own_data_collection_mapping():
+    """The mapping goes into a third-party client; the module constant must not."""
+    first = sentry_options(ObservabilitySettings())
+    first["data_collection"]["user_info"] = True  # type: ignore[index]
+    assert sentry_options(ObservabilitySettings())["data_collection"]["user_info"] is False  # type: ignore[index]
+
+
+def test_an_error_that_is_only_logged_still_reaches_the_tracker(sentry_events):
+    """sentry-sdk 3 no longer turns ERROR records into events by default.
+
+    `api/routers.py` logs a derivation failure for exactly this reason. INFO and
+    WARNING travel neither as events nor as breadcrumbs. The markers are built at
+    run time so that no source line carrying them can reach the event.
+    """
+    import logging
+
+    markers = {level: "-".join(["probe", level, "marker"]) for level in ("info", "warn", "err")}
+    logger = logging.getLogger("probe.service")
+    logger.setLevel(logging.DEBUG)
+    logger.info(markers["info"])
+    logger.warning(markers["warn"])
+    logger.error(markers["err"])
+    sentry_sdk.flush()
+
+    blob = json.dumps(sentry_events)
+    assert len(sentry_events) == 1
+    assert markers["err"] in blob
+    assert markers["info"] not in blob
+    assert markers["warn"] not in blob
+
+
 def test_the_environment_cleared_between_tests_covers_the_whole_otel_namespace():
     """`conftest.py`'s autouse fixture must clear every `OTEL_*` variable, not one
     name it happens to know about.

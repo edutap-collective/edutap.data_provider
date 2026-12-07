@@ -2,6 +2,12 @@
 
 ## 0.1.0 (unreleased)
 
+- **sentry-sdk 3.** The Sentry options pass `data_collection`, with every category
+  named and switched off, in place of `send_default_pii` and
+  `include_local_variables`, which sentry-sdk 3.0 removed (it refuses to start with
+  them). The `LoggingIntegration` is spelled out so that an ERROR record still
+  becomes an event, as under 2.x. Requires `sentry-sdk>=3.0.2,<4`.
+
 - The image workflow publishes **date tags** (`YYYY-MM-DD_HHmm`), the house
   convention for a service, instead of semver tags that were never cut. Until now
   the registry held only `latest`, `main` and `sha-*`, so a deployment could pin

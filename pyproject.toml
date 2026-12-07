@@ -35,7 +35,11 @@ dependencies = [
     # blanket handler must not leak stored data -- has no diagnosable failure without
     # an error tracker. Making it an extra would mean the one configuration that
     # makes failures visible is the one nobody installs.
-    "sentry-sdk[fastapi]>=2.66",
+    #
+    # 3.x only: 3.0 removed `send_default_pii` and `include_local_variables` and rejects
+    # unknown options, and its `LoggingIntegration` gives `level` the opposite meaning
+    # of 2.x. `sentry_options` is written against 3.x, measured with 3.0.2.
+    "sentry-sdk[fastapi]>=3.0.2,<4",
     # The tenth runtime dependency; same reason as the ninth. The [fastapi] extra is
     # not cosmetic: `logfire.instrument_fastapi()` raises at runtime without
     # `opentelemetry-instrumentation-fastapi`, which only that extra pulls in.
