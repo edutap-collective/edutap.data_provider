@@ -8,6 +8,7 @@ wire rather than from a backend's recommendation. The measurements are recorded 
 `docs/superpowers/specs/2026-08-04-observability-design.md`.
 """
 
+import copy
 import hashlib
 import hmac
 import logging
@@ -18,6 +19,7 @@ import logfire
 import sentry_sdk
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sentry_sdk.integrations.logging import LoggingIntegration
 from sentry_sdk.utils import BadDsn
 
 
@@ -82,6 +84,35 @@ def get_observability_settings() -> ObservabilitySettings:
     return ObservabilitySettings()
 
 
+#: What sentry-sdk 3 may collect, every category named and switched off. The same
+#: mapping as `edutap.observability_settings` 0.3.0 (`install.DATA_COLLECTION`).
+#:
+#: sentry-sdk 3.0 replaced `send_default_pii` and `include_local_variables` with
+#: `data_collection`, and its defaults collect every category those two options used
+#: to leave out: user identity, cookies, request headers and bodies, query
+#: parameters, frame variables. Naming each category rather than relying on a
+#: default is the point -- a test compares this against the SDK's own defaults, so a
+#: category a later 3.x release adds fails the suite instead of shipping silently.
+#:
+#: Request headers are off entirely, not filtered: the SDK's denylist matches names,
+#: and `X-Forwarded-For` or `Authorization` under a proxy-specific name do not look
+#: like secrets. `frame_context_lines` stays on the SDK default: source lines, not
+#: data.
+DATA_COLLECTION: dict[str, object] = {
+    "user_info": False,
+    "cookies": {"mode": "off"},
+    "http_headers": {"request": {"mode": "off"}},
+    "http_bodies": [],
+    "url_query_params": {"mode": "off"},
+    "graphql": {"document": False, "variables": False},
+    "gen_ai": {"inputs": False, "outputs": False},
+    "mcp": {"inputs": False, "outputs": False},
+    "database_query_data": False,
+    "queues": False,
+    "stack_frame_variables": False,
+}
+
+
 def sentry_options(settings: ObservabilitySettings) -> dict[str, object]:
     """Return the options that decide what leaves the process.
 
@@ -89,7 +120,8 @@ def sentry_options(settings: ObservabilitySettings) -> dict[str, object]:
     record. Three are worth naming here, because each contradicts what the
     backend's own documentation recommends:
 
-    `include_local_variables=False` -- with local variables on, the raw
+    `data_collection` with `stack_frame_variables` off (`include_local_variables`
+    before sentry-sdk 3) -- with local variables on, the raw
     `Authorization` header sits in the ASGI scope, which is a local in most frames
     of an ASGI stack, and the bearer token appears dozens of times in an event whose
     rendered `authorization` header says `[Filtered]`. Sentry's scrubber matches key
@@ -127,10 +159,18 @@ def sentry_options(settings: ObservabilitySettings) -> dict[str, object]:
         # Bugsink states that it "intentionally does not support traces". Traces go
         # to the OTLP collector instead; nothing travels both paths.
         "traces_sample_rate": 0,
-        "send_default_pii": False,
-        "include_local_variables": False,
+        # A fresh copy per call: the SDK keeps the mapping it is given.
+        "data_collection": copy.deepcopy(DATA_COLLECTION),
+        # Second lock behind `http_bodies=[]`, measured to still apply in 3.0.2.
         "max_request_body_size": "never",
         "max_breadcrumbs": 0,
+        # Spelled out because sentry-sdk 3 changed the defaults and the meaning of
+        # `level`: an ERROR record becomes an event, as it did under 2.x by default
+        # (`api/routers.py` relies on it), and nothing becomes a breadcrumb or a
+        # Sentry structured log.
+        "integrations": [
+            LoggingIntegration(level=None, event_level=logging.ERROR, breadcrumb_level=None)
+        ],
     }
 
 
